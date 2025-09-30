@@ -7,14 +7,10 @@ export async function updateSession(request: NextRequest) {
     request,
   });
 
-  // If the env vars are not set, skip middleware check. You can remove this
-  // once you setup the project.
   if (!hasEnvVars) {
     return supabaseResponse;
   }
 
-  // With Fluid compute, don't put this client in a global environment
-  // variable. Always create a new one on each request.
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_OR_ANON_KEY!,
@@ -38,39 +34,109 @@ export async function updateSession(request: NextRequest) {
     },
   );
 
-  // Do not run code between createServerClient and
-  // supabase.auth.getClaims(). A simple mistake could make it very hard to debug
-  // issues with users being randomly logged out.
+  //--------------------------------------------FRONTEND ROUTES ----------------------------------------------//
 
-  // IMPORTANT: If you remove getClaims() and you use server-side rendering
-  // with the Supabase client, your users may be randomly logged out.
   const { data } = await supabase.auth.getClaims();
   const user = data?.claims;
+  const rawRole = user?.user_metadata?.role || user?.user_metadata?.user_type
+  const userRole = rawRole?.toLowerCase()
 
-  if (
-    request.nextUrl.pathname !== "/" &&
-    !user &&
-    !request.nextUrl.pathname.startsWith("/login") &&
-    !request.nextUrl.pathname.startsWith("/auth")
-  ) {
-    // no user, potentially respond by redirecting the user to the login page
+
+  const publicRoutes = ["/", "/auth/login", "/auth/sign-up", "/auth/forgot-password", "/auth/error", "/auth/confirm", "/auth/sign-up-success", "/auth/update-password", "/public"]
+  
+  const patientRoutes = ["/patient"]
+
+  const doctorRoutes = ["/doctor"]
+  
+  const isPublicRoute = publicRoutes.some(route => 
+    request.nextUrl.pathname === route || request.nextUrl.pathname.startsWith(route + "/")
+  )
+
+  const isPatientRoute = patientRoutes.some(route => 
+    request.nextUrl.pathname === route || request.nextUrl.pathname.startsWith(route + "/")
+  )
+
+  const isDoctorRoute = doctorRoutes.some(route => 
+    request.nextUrl.pathname === route || request.nextUrl.pathname.startsWith(route + "/")
+  )
+
+  if (!isPublicRoute && !user) {
     const url = request.nextUrl.clone();
     url.pathname = "/auth/login";
     return NextResponse.redirect(url);
   }
 
-  // IMPORTANT: You *must* return the supabaseResponse object as it is.
-  // If you're creating a new response object with NextResponse.next() make sure to:
-  // 1. Pass the request in it, like so:
-  //    const myNewResponse = NextResponse.next({ request })
-  // 2. Copy over the cookies, like so:
-  //    myNewResponse.cookies.setAll(supabaseResponse.cookies.getAll())
-  // 3. Change the myNewResponse object to fit your needs, but avoid changing
-  //    the cookies!
-  // 4. Finally:
-  //    return myNewResponse
-  // If this is not done, you may be causing the browser and server to go out
-  // of sync and terminate the user's session prematurely!
+  if (user && isPublicRoute) {
+
+    const authPages = ["/auth/login", "/auth/sign-up", "/auth/forgot-password", "/auth/error", "/auth/confirm", "/auth/sign-up-success", "/auth/update-password"]
+
+    const isAuthPage = authPages.some(page => 
+      request.nextUrl.pathname === page || request.nextUrl.pathname.startsWith(page + "/")
+    )
+    
+
+    //--------------------------------------------REDIRECT TO ROLE BASED ROUTES ---------------------------------------//
+    
+    if (isAuthPage) {
+      if (userRole === "doctor") {
+        const url = request.nextUrl.clone();
+        url.pathname = "/doctor";
+        return NextResponse.redirect(url);
+      } else if (userRole === "patient") {
+        const url = request.nextUrl.clone();
+        url.pathname = "/patient";
+        return NextResponse.redirect(url);
+      } else {
+        const url = request.nextUrl.clone();
+        url.pathname = "/";
+        return NextResponse.redirect(url);
+      }
+    }
+  }
+
+
+  //--------------------------------------------ROLE BASED ACCESS CONTROL ----------------------------------------------//
+
+  if (user && userRole) {
+    
+    if (userRole === "patient" && isDoctorRoute) {
+      console.log("Redirecting patient away from doctor route")
+      const url = request.nextUrl.clone();
+      url.pathname = "/patient";
+      return NextResponse.redirect(url);
+    }
+    
+    if (userRole === "doctor" && isPatientRoute) {
+      console.log("Redirecting doctor away from patient route")
+      const url = request.nextUrl.clone();
+      url.pathname = "/doctor";
+      return NextResponse.redirect(url);
+    }
+  }
+
+//--------------------------------------------BACKEND API ROUTES----------------------------------------------//
+
+
+if (request.nextUrl.pathname.startsWith("/api/")) {
+
+  const publicApiRoutes = ["/api/auth", "/api/health", "/api/webhooks"]
+  const isPublicApi = publicApiRoutes.some(route => 
+    request.nextUrl.pathname.startsWith(route)
+  )
+  
+  if (isPublicApi) {
+    return supabaseResponse;
+  }
+  
+  if (!user) {
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      { status: 401 }
+    );
+  }
+  
+  return supabaseResponse;
+}
 
   return supabaseResponse;
 }
